@@ -137,7 +137,7 @@ The app shows no operating system notifications or popups. The only reminder is 
 - If the island is hidden or the window is minimized, the app docks the island again and shows it.
 - If the full window is open, it comes to the front with the log dialog open and the Submit button focused. For 600 milliseconds after the dialog opens, Enter is ignored so that a key press meant for another app does not save anything.
 - If an interval stays unlogged longer than the "Stale interval tærskel (minutter)" setting (stale interval threshold, in minutes), the island pulses again.
-- App updates download in the background and install on the next restart.
+- App updates download in the background from the latest GitHub release and install on the next restart.
 
 ### Deleting a logged interval
 ### Missing interval placeholders

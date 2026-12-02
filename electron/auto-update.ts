@@ -1,7 +1,6 @@
 import type { ILogger, IUpdateElectronAppOptions, UpdateSourceType } from 'update-electron-app';
 
-// Public GitHub repo whose Squirrel releases update.electronjs.org serves.
-export const UPDATE_REPO = 'tmb-jyskefinans-dk/JFLoggeR';
+export const UPDATE_BASE_URL = 'https://github.com/tmb-jyskefinans-dk/JFLoggeR/releases/latest/download';
 export const UPDATE_INTERVAL = '1 hour';
 
 export type UpdateLogLevel = 'info' | 'warn' | 'error';
@@ -42,7 +41,7 @@ export function createUpdateLogger(log: UpdateLog): ILogger {
 }
 
 /**
- * Starts periodic update checks against update.electronjs.org. Call after the app is ready so
+ * Starts periodic update checks against the latest GitHub release. Call after the app is ready so
  * initialization runs synchronously inside this guard: an escaping error would otherwise reach the
  * process-level handler, which shuts the packaged app down. Returns whether checks were started.
  */
@@ -61,13 +60,13 @@ export function startAutoUpdate({ isPackaged, argv, log, load }: StartAutoUpdate
     // eslint-disable-next-line @typescript-eslint/no-var-requires
     const mod = load ? load() : (require('update-electron-app') as UpdateElectronAppModule);
     mod.updateElectronApp({
-      updateSource: { type: mod.UpdateSourceType.ElectronPublicUpdateService, repo: UPDATE_REPO },
+      updateSource: { type: mod.UpdateSourceType.StaticStorage, baseUrl: UPDATE_BASE_URL },
       updateInterval: UPDATE_INTERVAL,
       logger: createUpdateLogger(log),
       // No restart prompt: Squirrel applies a downloaded update the next time the app starts.
       notifyUser: false
     });
-    log('info', 'Auto-update started', { repo: UPDATE_REPO, interval: UPDATE_INTERVAL });
+    log('info', 'Auto-update started', { baseUrl: UPDATE_BASE_URL, interval: UPDATE_INTERVAL });
     return true;
   } catch (err) {
     log('error', 'Auto-update init failed', errorMeta(err));

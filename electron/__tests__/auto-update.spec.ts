@@ -1,4 +1,4 @@
-import { startAutoUpdate, UPDATE_REPO, type UpdateElectronAppModule, type UpdateLog } from '../auto-update';
+import { startAutoUpdate, UPDATE_BASE_URL, type UpdateElectronAppModule, type UpdateLog } from '../auto-update';
 
 describe('auto-update', () => {
   const packagedArgv = ['C:\\app\\JF LoggR.exe'];
@@ -9,12 +9,15 @@ describe('auto-update', () => {
     return { mod: mod as unknown as UpdateElectronAppModule, updateElectronApp };
   }
 
-  test('uses the explicit GitHub repo so init no longer depends on package.json', () => {
+  test('uses GitHub release assets directly as the update source', () => {
     const { mod, updateElectronApp } = fakeModule();
     const log = jest.fn<void, Parameters<UpdateLog>>();
 
     expect(startAutoUpdate({ isPackaged: true, argv: packagedArgv, log, load: () => mod })).toBe(true);
-    expect(updateElectronApp.mock.calls[0][0].updateSource).toEqual({ type: 0, repo: UPDATE_REPO });
+    expect(updateElectronApp.mock.calls[0][0].updateSource).toEqual({
+      type: 1,
+      baseUrl: UPDATE_BASE_URL
+    });
   });
 
   test('installs silently on next launch instead of prompting for a restart', () => {
