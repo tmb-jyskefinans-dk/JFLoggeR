@@ -182,12 +182,16 @@
                 </div>
                 <div class="flex flex-col gap-1">
                   <label class="flex flex-col gap-1 text-sm font-medium text-slate-600 dark:text-slate-300">
-                    Jira project key
-                    <input type="text" formControlName="project_key" placeholder="fx TEAMJYFWEB"
-                      [attr.aria-describedby]="'jira-project-help-' + id"
-                      class="w-full rounded-md border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 px-3 py-2 text-sm font-mono font-normal focus:outline-none focus:ring-2 focus:ring-indigo-400 focus:border-indigo-400" />
+                    Jira-projektnøgler
+                    <input type="text" formControlName="project_key" placeholder="fx TEAMJYFWEB, JFFSUP"
+                      autocomplete="off" spellcheck="false" autocapitalize="characters" autocorrect="off"
+                      [attr.aria-describedby]="'jira-project-help-' + id + ' jira-project-preview-' + id"
+                      class="w-full rounded-md border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 px-3 py-2 text-sm font-mono font-normal placeholder:text-slate-500 dark:placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-400 focus:border-indigo-400" />
                   </label>
-                  <span [id]="'jira-project-help-' + id" class="text-xs text-slate-500 dark:text-slate-400">Bruges i JQL-filteret for autocomplete under Udvikling Projekter.</span>
+                  <span [id]="'jira-project-help-' + id" class="text-xs text-slate-500 dark:text-slate-400">Én eller flere nøgler (bogstaver, tal og _) adskilt af komma eller mellemrum. Hvis feltet er tomt, bruges <span class="font-mono">TEAMJYFWEB, JFFSUP</span>. Bruges i JQL-filteret for autocomplete under Udvikling Projekter.</span>
+                  <span [id]="'jira-project-preview-' + id" data-jira-project-preview class="text-xs text-slate-600 dark:text-slate-300">
+                    Søger i: <span class="font-mono">{{ projectKeysPreview(group.controls.project_key.value) }}</span>
+                  </span>
                 </div>
                 <div class="flex flex-col gap-1 text-sm md:col-span-2">
                   <div class="flex flex-wrap items-center gap-2">

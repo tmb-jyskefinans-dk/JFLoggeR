@@ -1,4 +1,4 @@
-import { escapeJqlString, normalizeJiraConnection } from '../jira-client';
+import { escapeJqlString, jiraProjectJql, normalizeJiraConnection } from '../jira-client';
 import { getDayEntries, importExternalLines, initDb, saveEntries } from '../db';
 
 describe('security hardening', () => {
@@ -15,7 +15,8 @@ describe('security hardening', () => {
 
   test('project keys are restricted to the Jira key alphabet', () => {
     const c = normalizeJiraConnection({ id: 'x', project_key: 'abc" OR 1=1' });
-    expect(c?.project_key).toBe('ABCOR11');
+    expect(c?.project_key).toBe('ABC, OR, 11');
+    expect(jiraProjectJql(c!)).toBe('project in ("ABC", "OR", "11")');
   });
 
   test('malformed entries from the renderer are not persisted', () => {

@@ -7,6 +7,7 @@ import {
   jiraAuthHeaders,
   jiraBrowserLoginOrigin,
   jiraConnectionMissingConfig,
+  jiraProjectJql,
   jiraUserIdFromMyself,
   migrateStoredJiraConnections,
   normalizeActiveJiraConnectionId,
@@ -32,6 +33,20 @@ describe('jira-client', () => {
     expect(normalizeJiraConnection({ id: 'w' })?.base_url).toBe(DEFAULT_JIRA_BASE_URL);
     expect(normalizeJiraConnection({ name: 'no id' })).toBeNull();
     expect(normalizeJiraConnections([{ id: 'a' }, { id: 'a' }, null]).length).toBe(1);
+  });
+
+  test('supports several project keys in one connection', () => {
+    const c = normalizeJiraConnection({ id: 'x', project_key: ' teamjyfweb,jffsup ; TEAMJYFWEB  ' })!;
+    expect(c.project_key).toBe('TEAMJYFWEB, JFFSUP');
+    expect(jiraProjectJql(c)).toBe('project in ("TEAMJYFWEB", "JFFSUP")');
+    expect(jiraProjectJql(site)).toBe('project = "ABC"');
+    expect(jiraProjectJql({ ...site, project_key: ' , ' })).toBeNull();
+  });
+
+  test('blank project keys fall back to TEAMJYFWEB and JFFSUP', () => {
+    expect(normalizeJiraConnection({ id: 'x' })?.project_key).toBe('TEAMJYFWEB, JFFSUP');
+    expect(normalizeJiraConnection({ id: 'x', project_key: ' ; ' })?.project_key).toBe('TEAMJYFWEB, JFFSUP');
+    expect(normalizeJiraConnection({ id: 'x', project_key: 'abc' })?.project_key).toBe('ABC');
   });
 
   test('migrates stored connections to browser-login only', () => {

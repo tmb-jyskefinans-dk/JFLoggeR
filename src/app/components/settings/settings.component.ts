@@ -2,7 +2,7 @@ import { Component, inject, ChangeDetectionStrategy, effect, signal, computed, O
 import { toSignal } from '@angular/core/rxjs-interop';
 import { ThemeService } from '../../services/theme.service';
 import { DecimalPipe } from '@angular/common';
-import { DEFAULT_JIRA_BASE_URL, IpcService, JiraConnection, JiraIdentityResult } from '../../services/ipc.service';
+import { DEFAULT_JIRA_BASE_URL, DEFAULT_JIRA_PROJECT_KEYS, IpcService, JiraConnection, JiraIdentityResult } from '../../services/ipc.service';
 import { FormArray, FormBuilder, FormControl, FormGroup, ReactiveFormsModule } from '@angular/forms';
 import { isJiraConnectionUsable } from '../shared/jira-afstem.util';
 import {
@@ -31,9 +31,19 @@ function jiraConnectionsSnapshot(list: unknown): string {
     String(c?.id ?? ''),
     String(c?.name ?? '').trim(),
     String(c?.base_url ?? '').trim().replace(/\/+$/, '') || DEFAULT_JIRA_BASE_URL,
-    String(c?.project_key ?? '').trim().toUpperCase(),
+    normalizeProjectKeys(c?.project_key),
     String(c?.token ?? '').trim()
   ]));
+}
+
+/** Mirrors the main-process normalisation: "teamjyfweb jffsup" -> "TEAMJYFWEB, JFFSUP"; blank uses the defaults. */
+function normalizeProjectKeys(raw: unknown): string {
+  const keys = String(raw ?? '')
+    .toUpperCase()
+    .split(/[\s,;]+/)
+    .map((key) => key.replace(/[^A-Z0-9_]/g, ''))
+    .filter(Boolean);
+  return Array.from(new Set(keys.length ? keys : DEFAULT_JIRA_PROJECT_KEYS)).join(', ');
 }
 
 function siteOrigin(url: string): string {
@@ -251,7 +261,7 @@ export class SettingsComponent {
         id: c.id,
         name: c.name.trim(),
         base_url: c.base_url.trim(),
-        project_key: c.project_key.trim().toUpperCase(),
+        project_key: normalizeProjectKeys(c.project_key),
         token: c.token.trim()
       })),
       jira_active_connection_id: raw.jira_active_connection_id,
@@ -470,6 +480,11 @@ export class SettingsComponent {
 
   isJiraVerifyBusy(id: string): boolean {
     return this.jiraVerifyBusyIds().has(id);
+  }
+
+  /** Keys the search will actually use, shown so normalisation never changes the input unnoticed. */
+  projectKeysPreview(value: string): string {
+    return normalizeProjectKeys(value);
   }
 
   isJiraLoginBusy(id: string): boolean {

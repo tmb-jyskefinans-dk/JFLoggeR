@@ -69,6 +69,8 @@ export interface JiraIdentityResult {
 
 /** Used when no Jira URL is entered; mirrors DEFAULT_JIRA_BASE_URL in electron/jira-client.ts. */
 export const DEFAULT_JIRA_BASE_URL = 'https://jyskebank.atlassian.net';
+/** Mirrors electron/jira-client.ts: used when no project keys are entered. */
+export const DEFAULT_JIRA_PROJECT_KEYS = ['TEAMJYFWEB', 'JFFSUP'];
 
 /** A Jira Cloud site authenticated with a session cookie captured via browser login. */
 export interface JiraConnection {

@@ -3,7 +3,7 @@ export type JiraConnection = {
   id: string;
   name: string;
   base_url: string;     // https://<site>.atlassian.net (blank falls back to DEFAULT_JIRA_BASE_URL)
-  project_key: string;
+  project_key: string;  // one or more project keys, normalised to "KEY1, KEY2"
   token: string;        // value of the tenant.session.token cookie
 };
 
@@ -15,6 +15,9 @@ export const LEGACY_ONPREM_CONNECTION_ID = 'onprem';
 
 /** Used when no Jira URL is entered. */
 export const DEFAULT_JIRA_BASE_URL = 'https://jyskebank.atlassian.net';
+
+/** Used when no project keys are entered. */
+export const DEFAULT_JIRA_PROJECT_KEYS = ['TEAMJYFWEB', 'JFFSUP'];
 
 export function normalizeJiraBaseUrl(raw: unknown): string {
   const value = String(raw ?? '').trim() || DEFAULT_JIRA_BASE_URL;
@@ -32,14 +35,31 @@ export function normalizeJiraConnection(raw: unknown): JiraConnection | null {
   const c = raw as Record<string, unknown>;
   const id = String(c['id'] ?? '').trim();
   if (!id) return null;
+  const projectKeys = jiraProjectKeys(c['project_key']);
   return {
     id,
     name: String(c['name'] ?? '').trim() || 'Jira Cloud',
     base_url: normalizeJiraBaseUrl(c['base_url']),
-    // Project keys are interpolated into JQL, so only allow Jira's key alphabet.
-    project_key: String(c['project_key'] ?? '').toUpperCase().replace(/[^A-Z0-9_]/g, ''),
+    project_key: (projectKeys.length ? projectKeys : DEFAULT_JIRA_PROJECT_KEYS).join(', '),
     token: String(c['token'] ?? '').trim()
   };
+}
+
+/** Project keys from a comma/space separated value; keys are interpolated into JQL, so only Jira's key alphabet is kept. */
+export function jiraProjectKeys(raw: unknown): string[] {
+  const keys = String(raw ?? '')
+    .toUpperCase()
+    .split(/[\s,;]+/)
+    .map((key) => key.replace(/[^A-Z0-9_]/g, ''))
+    .filter(Boolean);
+  return Array.from(new Set(keys));
+}
+
+/** JQL restricting a search to the connection's project keys, or null when none are configured. */
+export function jiraProjectJql(c: JiraConnection): string | null {
+  const keys = jiraProjectKeys(c.project_key);
+  if (!keys.length) return null;
+  return keys.length === 1 ? `project = "${keys[0]}"` : `project in (${keys.map((k) => `"${k}"`).join(', ')})`;
 }
 
 export function normalizeJiraConnections(raw: unknown): JiraConnection[] {

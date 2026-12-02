@@ -202,6 +202,7 @@ import {
   escapeJqlString,
   jiraAuthHeaders,
   jiraConnectionMissingConfig,
+  jiraProjectJql,
   jiraUserIdFromMyself,
   normalizeJiraConnection,
   resolveJiraConnection
@@ -736,15 +737,15 @@ ipcMain.handle('jira:search-issues', async (_e, payload: { term?: string }) => {
     const connection = getActiveJiraConnection();
     const missing = jiraConnectionMissingConfig(connection);
     if (missing || !connection) return { ok: false, error: missing ?? 'Jira er ikke konfigureret.' };
-    const projectKey = connection.project_key;
-    if (!projectKey) {
+    const projectJql = jiraProjectJql(connection);
+    if (!projectJql) {
       return { ok: false, error: `Jira project key mangler for "${connection.name}".` };
     }
     const clauses = [`summary ~ "${escapeJqlString(term)}*"`];
     if (/^[A-Za-z][A-Za-z0-9_]*-\d+$/.test(term)) {
       clauses.unshift(`key = "${term.toUpperCase()}"`);
     }
-    const jql = `project = "${projectKey}" AND (${clauses.join(' OR ')}) ORDER BY created DESC`;
+    const jql = `${projectJql} AND (${clauses.join(' OR ')}) ORDER BY created DESC`;
     const url = buildJiraSearchUrl(connection, jql, ['key', 'summary', 'issuetype', 'assignee', 'reporter', 'customfield_10060'], 10);
     const res = await jiraRequest(connection, 'GET', url);
 
