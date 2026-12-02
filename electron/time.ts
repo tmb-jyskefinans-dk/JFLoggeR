@@ -48,11 +48,13 @@ export function isWorkTime(now = new Date()) {
 export function shouldPromptForFinishedSlot(boundary: Date, prevStart: Date) {
   const s = getSettings();
   if (usesWeeklySchedule(s)) return isScheduledSlot(normalizeWorkSchedule(s.work_schedule), prevStart);
-  if (!isWorkTime(boundary)) return false;
+  // Judge by the finished slot, not the boundary: at work_end the boundary is outside work time,
+  // but the day's last slot still has to be queued.
+  if (!isWorkdayEnabled(prevStart)) return false;
   const { h: dsh, m: dsm } = parseHM(s.work_start);
   const { h: deh, m: dem } = parseHM(s.work_end);
-  const dayStart = new Date(boundary); dayStart.setHours(dsh, dsm, 0, 0);
-  const dayEnd = new Date(boundary); dayEnd.setHours(deh, dem, 0, 0);
+  const dayStart = new Date(prevStart); dayStart.setHours(dsh, dsm, 0, 0);
+  const dayEnd = new Date(prevStart); dayEnd.setHours(deh, dem, 0, 0);
   return prevStart >= dayStart && prevStart < dayEnd;
 }
 
@@ -79,6 +81,14 @@ export function previousSlotStart(now = new Date()) {
   // Subtract gran minutes then snap to slot boundary using currentSlotStart logic.
   const prior = new Date(now.getTime() - gran * 60000);
   return currentSlotStart(prior);
+}
+
+/**
+ * Slot boundary a ticker callback represents. Timers may fire a few ms before the scheduled boundary
+ * (which would otherwise resolve to the previous boundary) or long after it (sleep), so never go below it.
+ */
+export function tickBoundary(scheduled: Date, now = new Date()) {
+  return currentSlotStart(new Date(Math.max(now.getTime(), scheduled.getTime())));
 }
 
 export function daySlots(date = new Date()) {

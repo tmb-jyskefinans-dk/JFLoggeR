@@ -104,7 +104,8 @@ export function scheduledMinutesForWeekday(settings: WorkScheduleSettingsLike, w
 /**
  * Slot start minutes (since midnight) to be logged for a weekday, using the shared slot_minutes length.
  * Weekly mode: slots whose start falls inside a selected schedule block.
- * Interval mode keeps legacy behaviour (start..end, weekday mask not applied); null when not configured.
+ * Interval mode: start..end on weekdays enabled in weekdays_mask (matching the main-process queue);
+ * null when start/end are not configured.
  */
 export function slotStartMinutesForWeekday(settings: WorkScheduleSettingsLike, weekday: number): number[] | null {
   const gran = effectiveSlotMinutes(settings);
@@ -119,6 +120,8 @@ export function slotStartMinutesForWeekday(settings: WorkScheduleSettingsLike, w
   const start = hmToMinute(settings.work_start);
   const end = hmToMinute(settings.work_end);
   if (start === null || end === null || end <= start) return null;
+  const mask = Number(settings.weekdays_mask);
+  if (Number.isFinite(mask) && (mask & (1 << weekday)) === 0) return [];
   const result: number[] = [];
   for (let m = start; m < end; m += gran) result.push(m);
   return result;

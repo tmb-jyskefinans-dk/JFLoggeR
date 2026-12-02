@@ -1,5 +1,5 @@
 // electron/main.ts
-import { app, BrowserWindow, ipcMain, Menu, Tray, nativeImage, screen, net, session, type IpcMainInvokeEvent } from 'electron';
+import { app, BrowserWindow, ipcMain, Menu, Tray, nativeImage, screen, net, session, powerMonitor, type IpcMainInvokeEvent } from 'electron';
 import path from 'node:path';
 import fs from 'node:fs';
 import { pathToFileURL } from 'node:url';
@@ -182,6 +182,7 @@ import { isAllowedJiraLoginUrl, isJiraLoginContents, jiraCookieRequestSession, l
 import {
   nextQuarter,
   previousSlotStart,
+  tickBoundary,
   isWorkdayEnabled,
   slotKey,
   daySlots,
@@ -513,25 +514,29 @@ function remindForSlot(key: string, kind: 'slot' | 'stale') {
 
 function scheduleTicker() {
   if (tickerHandle) { try { clearTimeout(tickerHandle); } catch { } tickerHandle = null; }
+  let scheduled = nextQuarter(new Date());
   const tick = () => {
-    const boundary = new Date(); // This is the start of the NEW slot
+    const boundary = tickBoundary(scheduled); // Start of the NEW slot
     const prevStart = previousSlotStart(boundary); // Slot that just finished
-    if (shouldPromptForFinishedSlot(boundary, prevStart)) {
-      const gran = getSlotMinutes();
-      try { console.log('[main] tick boundary', { boundary: boundary.toISOString(), gran, prevStart: slotKey(prevStart) }); } catch { }
-      const key = slotKey(prevStart);
-      // Guard against re-queueing already logged slot
-      const day = toLocalDateYMD(prevStart);
-      const alreadyLogged = isSlotCoveredByEntries(prevStart, getDayEntries(day) as Array<{ start: string; end: string }>);
-      if (!alreadyLogged) {
-        enqueuePending(key); // emits queue:updated
-        try { console.log('[main] enqueue prevStart', key, 'pending size', pending.size); } catch { }
-        remindForSlot(key, 'slot');
-      }
+    // Rebuild from today's entries instead of adding one slot, so boundaries missed by a late tick
+    // (sleep, clock change) are caught up and yesterday's keys are dropped after midnight.
+    rebuildBacklogForToday({ includeFuture: false, now: boundary });
+    const key = slotKey(prevStart);
+    if (shouldPromptForFinishedSlot(boundary, prevStart) && pending.has(key)) {
+      try { console.log('[main] tick boundary', { boundary: boundary.toISOString(), prevStart: key, pending: pending.size }); } catch { }
+      remindForSlot(key, 'slot');
     }
-    tickerHandle = setTimeout(tick, nextQuarter(new Date()).getTime() - Date.now());
+    scheduled = nextQuarter(boundary);
+    tickerHandle = setTimeout(tick, Math.max(0, scheduled.getTime() - Date.now()));
   };
-  tickerHandle = setTimeout(tick, nextQuarter(new Date()).getTime() - Date.now());
+  tickerHandle = setTimeout(tick, Math.max(0, scheduled.getTime() - Date.now()));
+}
+
+/** Timers are suspended during sleep/lock, so slots that ended meanwhile must be queued on wake. */
+function resyncPendingAfterWake(reason: string) {
+  try { console.log('[main] resync pending after', reason); } catch { }
+  rebuildBacklogForToday({ includeFuture: false });
+  scheduleTicker();
 }
 
 function restartTickerIfWorkdayNow() {
@@ -558,9 +563,8 @@ function isSlotCoveredByEntries(slotStart: Date, entries: Array<{ start: string;
   return uncoveredRanges(slotStartMinutes, slotStartMinutes + getSlotMinutes(), entries).length === 0;
 }
 
-function rebuildBacklogForToday({ includeFuture = false }: { includeFuture?: boolean } = {}) {
+function rebuildBacklogForToday({ includeFuture = false, now = new Date() }: { includeFuture?: boolean; now?: Date } = {}) {
   // Build backlog only for finished unlogged slots.
-  const now = new Date();
   const day = toLocalDateYMD(now);
   const dayEntries = getDayEntries(day) as Array<{ start: string; end: string }>;
   pending.clear();
@@ -1309,6 +1313,10 @@ app.whenReady().then(() => {
   console.log('[main] scheduling interval ticker...');
   scheduleTicker();
   scheduleStaleCheck();
+  try {
+    powerMonitor.on('resume', () => resyncPendingAfterWake('resume'));
+    powerMonitor.on('unlock-screen', () => resyncPendingAfterWake('unlock-screen'));
+  } catch (e) { console.error('[main] powerMonitor init failed', e); }
   console.log('[main] initialization complete.');
 
   // Signal to renderer that core initialization (handlers + DB + window) is complete

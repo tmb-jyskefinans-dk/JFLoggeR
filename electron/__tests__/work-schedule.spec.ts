@@ -1,7 +1,8 @@
-import { daySlots, getSlotMinutes, isWorkdayEnabled, isWorkTime, shouldPromptForFinishedSlot } from '../time';
+import { daySlots, getSlotMinutes, isWorkdayEnabled, isWorkTime, shouldPromptForFinishedSlot, tickBoundary } from '../time';
 import { getSettings, saveSettings } from '../db';
 import { isInWorkTime, nextLogSlot, plannedWorkMinutes } from '../../src/app/components/island/island-status.util';
 import { scheduleFromInterval, slotStartMinutesForWeekday } from '../../src/app/models/work-schedule';
+import { missingRowsForDay } from '../../src/app/components/day-view/day-blocks.util';
 
 const hm = (d: Date) => `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 
@@ -35,6 +36,19 @@ describe('work schedule modes', () => {
   test('interval mode prompts for finished slots inside the work window', () => {
     expect(shouldPromptForFinishedSlot(new Date(2025, 0, 6, 9, 0), new Date(2025, 0, 6, 8, 30))).toBe(true);
     expect(shouldPromptForFinishedSlot(new Date(2025, 0, 6, 7, 30), new Date(2025, 0, 6, 7, 0))).toBe(false);
+  });
+
+  test('interval mode queues the last slot of the day at work end, but not on disabled weekdays', () => {
+    expect(shouldPromptForFinishedSlot(new Date(2025, 0, 6, 16, 0), new Date(2025, 0, 6, 15, 30))).toBe(true);
+    expect(shouldPromptForFinishedSlot(new Date(2025, 0, 6, 16, 30), new Date(2025, 0, 6, 16, 0))).toBe(false);
+    expect(shouldPromptForFinishedSlot(new Date(2025, 0, 5, 9, 0), new Date(2025, 0, 5, 8, 30))).toBe(false);
+  });
+
+  test('tick boundary ignores early timers and follows late ones', () => {
+    const scheduled = new Date(2025, 0, 6, 10, 30);
+    expect(hm(tickBoundary(scheduled, new Date(2025, 0, 6, 10, 29, 59, 995)))).toBe('10:30');
+    expect(hm(tickBoundary(scheduled, new Date(2025, 0, 6, 10, 30, 0, 20)))).toBe('10:30');
+    expect(hm(tickBoundary(scheduled, new Date(2025, 0, 6, 11, 47)))).toBe('11:30');
   });
 
   test('weekly mode uses only selected blocks, including a lunch gap', () => {
@@ -94,6 +108,13 @@ describe('renderer work schedule helpers', () => {
     const settings = { work_start: '08:00', work_end: '09:00', slot_minutes: 30 };
     expect(slotStartMinutesForWeekday(settings, 0)).toEqual([480, 510]);
     expect(slotStartMinutesForWeekday({ ...settings, work_end: '07:00' }, 1)).toBeNull();
+  });
+
+  test('slotStartMinutesForWeekday skips weekdays disabled in the mask, like the main-process queue', () => {
+    const settings = { work_start: '08:00', work_end: '09:00', slot_minutes: 30, weekdays_mask: 0b0111110 };
+    expect(slotStartMinutesForWeekday(settings, 1)).toEqual([480, 510]);
+    expect(slotStartMinutesForWeekday(settings, 0)).toEqual([]);
+    expect(missingRowsForDay([], settings, '2026-11-01', Infinity)).toEqual([]);
   });
 
   test('island helpers follow the weekly schedule', () => {

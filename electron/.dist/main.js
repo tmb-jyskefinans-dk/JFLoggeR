@@ -510,31 +510,34 @@ function scheduleTicker() {
         catch { }
         tickerHandle = null;
     }
+    let scheduled = (0, time_1.nextQuarter)(new Date());
     const tick = () => {
-        const boundary = new Date(); // This is the start of the NEW slot
+        const boundary = (0, time_1.tickBoundary)(scheduled); // Start of the NEW slot
         const prevStart = (0, time_1.previousSlotStart)(boundary); // Slot that just finished
-        if ((0, time_1.shouldPromptForFinishedSlot)(boundary, prevStart)) {
-            const gran = (0, time_1.getSlotMinutes)();
+        // Rebuild from today's entries instead of adding one slot, so boundaries missed by a late tick
+        // (sleep, clock change) are caught up and yesterday's keys are dropped after midnight.
+        rebuildBacklogForToday({ includeFuture: false, now: boundary });
+        const key = (0, time_1.slotKey)(prevStart);
+        if ((0, time_1.shouldPromptForFinishedSlot)(boundary, prevStart) && pending.has(key)) {
             try {
-                console.log('[main] tick boundary', { boundary: boundary.toISOString(), gran, prevStart: (0, time_1.slotKey)(prevStart) });
+                console.log('[main] tick boundary', { boundary: boundary.toISOString(), prevStart: key, pending: pending.size });
             }
             catch { }
-            const key = (0, time_1.slotKey)(prevStart);
-            // Guard against re-queueing already logged slot
-            const day = (0, time_1.toLocalDateYMD)(prevStart);
-            const alreadyLogged = isSlotCoveredByEntries(prevStart, (0, db_1.getDayEntries)(day));
-            if (!alreadyLogged) {
-                enqueuePending(key); // emits queue:updated
-                try {
-                    console.log('[main] enqueue prevStart', key, 'pending size', pending.size);
-                }
-                catch { }
-                remindForSlot(key, 'slot');
-            }
+            remindForSlot(key, 'slot');
         }
-        tickerHandle = setTimeout(tick, (0, time_1.nextQuarter)(new Date()).getTime() - Date.now());
+        scheduled = (0, time_1.nextQuarter)(boundary);
+        tickerHandle = setTimeout(tick, Math.max(0, scheduled.getTime() - Date.now()));
     };
-    tickerHandle = setTimeout(tick, (0, time_1.nextQuarter)(new Date()).getTime() - Date.now());
+    tickerHandle = setTimeout(tick, Math.max(0, scheduled.getTime() - Date.now()));
+}
+/** Timers are suspended during sleep/lock, so slots that ended meanwhile must be queued on wake. */
+function resyncPendingAfterWake(reason) {
+    try {
+        console.log('[main] resync pending after', reason);
+    }
+    catch { }
+    rebuildBacklogForToday({ includeFuture: false });
+    scheduleTicker();
 }
 function restartTickerIfWorkdayNow() {
     const now = new Date();
@@ -564,9 +567,8 @@ function isSlotCoveredByEntries(slotStart, entries) {
     const slotStartMinutes = slotStart.getHours() * 60 + slotStart.getMinutes();
     return (0, coverage_1.uncoveredRanges)(slotStartMinutes, slotStartMinutes + (0, time_1.getSlotMinutes)(), entries).length === 0;
 }
-function rebuildBacklogForToday({ includeFuture = false } = {}) {
+function rebuildBacklogForToday({ includeFuture = false, now = new Date() } = {}) {
     // Build backlog only for finished unlogged slots.
-    const now = new Date();
     const day = (0, time_1.toLocalDateYMD)(now);
     const dayEntries = (0, db_1.getDayEntries)(day);
     pending.clear();
@@ -1386,6 +1388,13 @@ electron_1.app.whenReady().then(() => {
     console.log('[main] scheduling interval ticker...');
     scheduleTicker();
     scheduleStaleCheck();
+    try {
+        electron_1.powerMonitor.on('resume', () => resyncPendingAfterWake('resume'));
+        electron_1.powerMonitor.on('unlock-screen', () => resyncPendingAfterWake('unlock-screen'));
+    }
+    catch (e) {
+        console.error('[main] powerMonitor init failed', e);
+    }
     console.log('[main] initialization complete.');
     // Signal to renderer that core initialization (handlers + DB + window) is complete
     win?.webContents.send('app:ready');
