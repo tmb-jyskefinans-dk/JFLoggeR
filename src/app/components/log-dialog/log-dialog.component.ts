@@ -35,6 +35,7 @@ export class LogDialogComponent implements OnInit, AfterViewInit, OnDestroy {
 
   showAll = false;
   selectedSlots = signal<string[]>([]);
+  submitError = signal('');
   // Slots requested for this dialog (e.g. from the day view) that main may never queue, such as the
   // running slot or another day's. Kept so a pending-queue reload cannot drop them from the list.
   private retainedSlots = signal<string[]>([]);
@@ -242,7 +243,14 @@ export class LogDialogComponent implements OnInit, AfterViewInit, OnDestroy {
     if (this.jiraSelectionRequired() && !this.hasValidSelectedJiraIssue()) return;
     // The window is brought forward by a timer; ignore an Enter meant for another app.
     if (Date.now() - this.promptSubmitFocusedAt < this.promptSubmitGuardMs) return;
-    await this.ipc.submitPending(slots, finalDescription, category);
+    this.submitError.set('');
+    try {
+      await this.ipc.submitPending(slots, finalDescription, category);
+    } catch (error) {
+      console.error('[log-dialog] submit failed', error);
+      this.submitError.set('Kunne ikke gemme registreringen. Prøv igen.');
+      return;
+    }
     // Derive affected day from first slot and trigger reload of day & summary signals
     if (slots.length) {
       const day = slots[0].split('T')[0];

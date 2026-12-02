@@ -39,6 +39,7 @@ describe('LogDialogComponent', () => {
     for (const spy of ['loadRecent', 'submitPending', 'loadDay', 'searchJiraIssues']) {
       ((ipcMock as any)[spy] as jasmine.Spy).calls.reset();
     }
+    (ipcMock as any).submitPending.and.resolveTo(undefined);
 
     originalWorkApi = (window as any).workApi;
     (window as any).workApi = {
@@ -195,6 +196,22 @@ describe('LogDialogComponent', () => {
     await component.submit();
 
     expect((ipcMock as any).submitPending).toHaveBeenCalledWith(['2026-05-19T12:00', '2026-05-19T12:15'], 'Arbejde', 'Projekt');
+  });
+
+  it('keeps the dialog open and shows an alert when saving fails', async () => {
+    (ipcMock as any).submitPending.and.rejectWith(new Error('boom'));
+    const closed = jasmine.createSpy('closed');
+    component.closed.subscribe(closed);
+    fixture.detectChanges();
+    component.selectedSlots.set(['2026-05-19T12:00']);
+    component.category.set('Projekt');
+    component.description.set('Arbejde');
+
+    await component.submit();
+    fixture.detectChanges();
+
+    expect(closed).not.toHaveBeenCalled();
+    expect(fixture.nativeElement.querySelector('[role="alert"]')?.textContent).toContain('Kunne ikke gemme registreringen');
   });
 
   it('searches Jira for non-Andet categories', fakeAsync(() => {

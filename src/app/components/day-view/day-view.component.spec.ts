@@ -19,6 +19,7 @@ describe('DayViewComponent description editing', () => {
     days: signal<any[]>([]),
     settings: signal<any>(null),
     pendingSlots: signal<string[]>([]),
+    preselectedSlots: signal<string[] | null>(null),
     flexBalance: signal({ enabled: false }),
     loadDay: jasmine.createSpy('loadDay').and.resolveTo(undefined),
     refreshDays: jasmine.createSpy('refreshDays'),
@@ -37,6 +38,8 @@ describe('DayViewComponent description editing', () => {
       { day, start: '08:15', end: '08:30', description: 'ABC-1 - Fix', category: 'Dev' }
     ]);
     dayExported.set(new Map());
+    ipcMock.settings.set(null);
+    ipcMock.preselectedSlots.set(null);
     originalWorkApi = (window as any).workApi;
     saveEntries = jasmine.createSpy('saveEntries').and.resolveTo(undefined);
     (window as any).workApi = { saveEntries };
@@ -106,4 +109,59 @@ describe('DayViewComponent description editing', () => {
     render();
     expect(input()).toBeNull();
   }));
+
+  describe('selecting missing registrations', () => {
+    const checkbox = (start: string) => el().querySelector(`[data-missing-select="${start}"]`) as HTMLInputElement;
+    const logSelected = () => el().querySelector('[data-log-selected]') as HTMLButtonElement;
+    const status = () => el().querySelector('[data-missing-selection-status]')!.textContent!.trim();
+    let openEvents: string[][];
+    const onOpen = (e: Event) => openEvents.push((e as CustomEvent<{ slots: string[] }>).detail.slots);
+
+    beforeEach(() => {
+      ipcMock.settings.set({ work_start: '08:00', work_end: '09:00', slot_minutes: 15 });
+      openEvents = [];
+      window.addEventListener('open-log-dialog', onOpen);
+    });
+    afterEach(() => window.removeEventListener('open-log-dialog', onOpen));
+
+    it('logs only the checked missing slots', fakeAsync(() => {
+      render();
+      expect(logSelected().disabled).toBeTrue();
+
+      checkbox('08:30').click();
+      checkbox('08:45').click();
+      render();
+      expect(logSelected().disabled).toBeFalse();
+      expect(logSelected().textContent).toContain('Log valgte (2)');
+
+      checkbox('08:45').click();
+      render();
+      expect(logSelected().textContent).toContain('Log valgte (1)');
+      logSelected().click();
+
+      expect(ipcMock.preselectedSlots()).toEqual([`${day}T08:30`]);
+      expect(openEvents).toEqual([[`${day}T08:30`]]);
+    }));
+
+    it('drops and announces checked slots once they are registered', fakeAsync(() => {
+      render();
+      checkbox('08:30').click();
+      checkbox('08:45').click();
+      render();
+
+      dayEntries.update(rows => [...rows, { day, start: '08:30', end: '08:45', description: 'X', category: 'Dev' }]);
+      render();
+
+      expect(checkbox('08:30')).toBeNull();
+      expect(checkbox('08:45').checked).toBeTrue();
+      expect(logSelected().textContent).toContain('Log valgte (1)');
+      expect(status()).toBe('1 markerede interval er registreret og fjernet fra markeringen.');
+    }));
+
+    it('has an accessible name naming the time range', fakeAsync(() => {
+      render();
+      expect(checkbox('08:30').closest('label')!.textContent!.replace(/\s+/g, ' ').trim())
+        .toBe('Vælg manglende registrering 08:30–08:45');
+    }));
+  });
 });

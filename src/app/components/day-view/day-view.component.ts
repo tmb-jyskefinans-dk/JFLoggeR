@@ -48,6 +48,8 @@ export class DayViewComponent implements OnDestroy {
   // Source signals
   day = signal<string>('');
   isTodayView = signal(false);
+  selectedMissingSlots = signal<string[]>([]);
+  missingSelectionNotice = signal('');
   confirmDeleteStart = signal<string | null>(null);
   private confirmDeleteTimer: ReturnType<typeof setTimeout> | null = null;
   archiveJiraConfirmOpen = signal(false);
@@ -242,6 +244,10 @@ export class DayViewComponent implements OnDestroy {
       const { key, text } = splitJiraKey(b.description);
       return { ...b, jiraKey: key, text, color: b.kind === 'entry' ? getCategoryColor(b.category) : '', durationLabel: formatDuration(b.minutes) };
     }));
+  hasSplitMissingSlots = computed(() => {
+    const missing = this.rows().filter(row => row.missing && row.slotStart);
+    return new Set(missing.map(row => row.slotStart)).size < missing.length;
+  });
   private entryBlocks = computed(() => this.blocks().filter(b => b.kind === 'entry'));
   loggedMinutesDay = computed(() => this.entryBlocks().reduce((sum, b) => sum + b.minutes, 0));
   plannedMinutesDay = computed(() => plannedMinutesForDay(this.settings(), this.day()));
@@ -425,6 +431,25 @@ export class DayViewComponent implements OnDestroy {
     untracked(() => {
       this.resetDeleteConfirm();
       this.editingDescStart.set(null);
+      this.selectedMissingSlots.set([]);
+      this.missingSelectionNotice.set('');
+    });
+  });
+
+  private reconcileMissingSelection = effect(() => {
+    const available = new Set(this.missingSlotKeys());
+    const locked = this.dayLocked();
+    untracked(() => {
+      const selected = this.selectedMissingSlots();
+      const remaining = locked ? [] : selected.filter(slot => available.has(slot));
+      const removed = selected.length - remaining.length;
+      if (removed) {
+        this.selectedMissingSlots.set(remaining);
+        // Missing slots only disappear when they get covered by an entry or the day is locked.
+        this.missingSelectionNotice.set(locked
+          ? 'Markeringen er ryddet, fordi dagen er afstemt.'
+          : `${removed} markerede ${removed === 1 ? 'interval er' : 'intervaller er'} registreret og fjernet fra markeringen.`);
+      }
     });
   });
 
@@ -510,6 +535,25 @@ export class DayViewComponent implements OnDestroy {
     if (!block || block.kind !== 'missing') return;
     const starts = new Set(block.rows.map(r => r.slotStart ?? r.start));
     this.openLogDialogFor([...starts].map(start => `${day}T${start}`));
+  }
+
+  missingSlotKey(block: DayRow): string {
+    return `${this.day()}T${block.rows[0].slotStart ?? block.start}`;
+  }
+
+  toggleMissingSelection(block: DayRow, checked: boolean) {
+    if (this.dayLocked() || block.kind !== 'missing') return;
+    const slot = this.missingSlotKey(block);
+    if (!this.missingSlotKeys().includes(slot)) return;
+    this.selectedMissingSlots.update(selected =>
+      checked ? [...new Set([...selected, slot])] : selected.filter(key => key !== slot)
+    );
+    this.missingSelectionNotice.set('');
+  }
+
+  logSelectedMissing() {
+    const available = new Set(this.missingSlotKeys());
+    this.openLogDialogFor(this.selectedMissingSlots().filter(slot => available.has(slot)));
   }
 
   logAllMissing() {
