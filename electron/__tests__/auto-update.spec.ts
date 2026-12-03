@@ -1,4 +1,13 @@
-import { startAutoUpdate, UPDATE_BASE_URL, type UpdateElectronAppModule, type UpdateLog } from '../auto-update';
+import { EventEmitter } from 'node:events';
+import {
+  startAutoUpdate,
+  UPDATE_BASE_URL,
+  watchUpdateStatus,
+  type UpdateElectronAppModule,
+  type UpdateEventSource,
+  type UpdateLog,
+  type UpdateStatus
+} from '../auto-update';
 
 describe('auto-update', () => {
   const packagedArgv = ['C:\\app\\JF LoggR.exe'];
@@ -55,5 +64,42 @@ describe('auto-update', () => {
     expect(startAutoUpdate({ isPackaged: false, argv: packagedArgv, log, load: () => mod })).toBe(false);
     expect(startAutoUpdate({ isPackaged: true, argv: [...packagedArgv, '--squirrel-firstrun'], log, load: () => mod })).toBe(false);
     expect(updateElectronApp).not.toHaveBeenCalled();
+  });
+
+  describe('update status', () => {
+    function fakeUpdater() {
+      const emitter = new EventEmitter();
+      return { emitter, updater: emitter as unknown as UpdateEventSource };
+    }
+
+    test('reports downloading and ready once per release despite hourly re-checks', () => {
+      const { emitter, updater } = fakeUpdater();
+      const { mod } = fakeModule();
+      const onStatus = jest.fn<void, [UpdateStatus]>();
+      startAutoUpdate({ isPackaged: true, argv: packagedArgv, log: jest.fn(), load: () => mod, updater, onStatus });
+
+      emitter.emit('update-available');
+      emitter.emit('update-available');
+      emitter.emit('update-downloaded', {}, '', '1.2.0');
+      emitter.emit('update-available');
+      emitter.emit('update-downloaded', {}, '', '1.2.0');
+
+      expect(onStatus.mock.calls.map(c => c[0])).toEqual([
+        { state: 'downloading' },
+        { state: 'ready', version: '1.2.0' }
+      ]);
+    });
+
+    test('reports ready again when a newer release is downloaded', () => {
+      const { emitter, updater } = fakeUpdater();
+      const onStatus = jest.fn<void, [UpdateStatus]>();
+      watchUpdateStatus(updater, onStatus);
+
+      emitter.emit('update-downloaded', {}, '', '1.2.0');
+      emitter.emit('update-downloaded', {}, '', '1.3.0');
+
+      expect(onStatus).toHaveBeenLastCalledWith({ state: 'ready', version: '1.3.0' });
+      expect(onStatus).toHaveBeenCalledTimes(2);
+    });
   });
 });

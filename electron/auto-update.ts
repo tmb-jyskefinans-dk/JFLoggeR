@@ -11,11 +11,43 @@ export interface UpdateElectronAppModule {
   UpdateSourceType: typeof UpdateSourceType;
 }
 
+export type UpdateStatus =
+  | { state: 'idle' }
+  | { state: 'downloading' }
+  | { state: 'ready'; version?: string };
+
+/** The subset of Electron's autoUpdater used to follow download progress. */
+export interface UpdateEventSource {
+  on(event: 'update-available', listener: () => void): unknown;
+  on(event: 'update-downloaded', listener: (event: unknown, releaseNotes: string, releaseName: string) => void): unknown;
+}
+
 export interface StartAutoUpdateOptions {
   isPackaged: boolean;
   argv: readonly string[];
   log: UpdateLog;
   load?: () => UpdateElectronAppModule;
+  updater?: UpdateEventSource;
+  onStatus?: (status: UpdateStatus) => void;
+}
+
+/**
+ * Reports each download once: the periodic re-checks fire both events again for a release that is
+ * already downloaded. A newer release downloaded later is reported as ready again.
+ */
+export function watchUpdateStatus(source: UpdateEventSource, onStatus: (status: UpdateStatus) => void): void {
+  let status: UpdateStatus = { state: 'idle' };
+  source.on('update-available', () => {
+    if (status.state !== 'idle') return;
+    status = { state: 'downloading' };
+    onStatus(status);
+  });
+  source.on('update-downloaded', (_event, _notes, releaseName) => {
+    const version = typeof releaseName === 'string' && releaseName.trim() ? releaseName.trim() : undefined;
+    if (status.state === 'ready' && status.version === version) return;
+    status = { state: 'ready', version };
+    onStatus(status);
+  });
 }
 
 function errorMeta(err: unknown): { message: string; stack?: string } {
@@ -45,7 +77,7 @@ export function createUpdateLogger(log: UpdateLog): ILogger {
  * initialization runs synchronously inside this guard: an escaping error would otherwise reach the
  * process-level handler, which shuts the packaged app down. Returns whether checks were started.
  */
-export function startAutoUpdate({ isPackaged, argv, log, load }: StartAutoUpdateOptions): boolean {
+export function startAutoUpdate({ isPackaged, argv, log, load, updater, onStatus }: StartAutoUpdateOptions): boolean {
   if (!isPackaged) {
     log('info', 'Auto-update skipped (development build)');
     return false;
@@ -59,11 +91,13 @@ export function startAutoUpdate({ isPackaged, argv, log, load }: StartAutoUpdate
   try {
     // eslint-disable-next-line @typescript-eslint/no-var-requires
     const mod = load ? load() : (require('update-electron-app') as UpdateElectronAppModule);
+    if (updater && onStatus) watchUpdateStatus(updater, onStatus);
     mod.updateElectronApp({
       updateSource: { type: mod.UpdateSourceType.StaticStorage, baseUrl: UPDATE_BASE_URL },
       updateInterval: UPDATE_INTERVAL,
       logger: createUpdateLogger(log),
-      // No restart prompt: Squirrel applies a downloaded update the next time the app starts.
+      // No modal restart prompt: onStatus lets the app notify instead, and Squirrel applies a
+      // downloaded update the next time the app starts if the user does not restart right away.
       notifyUser: false
     });
     log('info', 'Auto-update started', { baseUrl: UPDATE_BASE_URL, interval: UPDATE_INTERVAL });

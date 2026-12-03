@@ -1,4 +1,4 @@
-import { Component, effect, inject, signal, ChangeDetectionStrategy, OnDestroy, untracked } from '@angular/core';
+import { Component, computed, effect, inject, signal, ChangeDetectionStrategy, OnDestroy, untracked } from '@angular/core';
 import { RouterLink, RouterLinkActive, RouterOutlet, Router } from '@angular/router';
 import { WindowControlsComponent } from './components/window-controls/window-controls.component';
 import { IpcService, PointerDragKind } from './services/ipc.service';
@@ -33,6 +33,12 @@ export class AppComponent implements OnDestroy {
   snackbar = inject(SnackbarService);
   island = inject(IslandService);
   docked = this.island.docked;
+  updateReady = computed(() => this.ipc.updateStatus().state === 'ready');
+  updateReadyLabel = computed(() => {
+    const s = this.ipc.updateStatus();
+    const version = s.state === 'ready' && s.version ? ` (version ${s.version})` : '';
+    return `Genstart JF LoggR for at installere opdateringen${version}`;
+  });
   private removeDialogOpenLogListener?: () => void;
   private removeDialogOpenLogAllListener?: () => void;
 
@@ -91,6 +97,10 @@ export class AppComponent implements OnDestroy {
 
   constructor() {
     effect(() => this.pendingCount.set(this.ipc.pendingSlots().length));
+    effect(() => {
+      if (this.ipc.updateStatus().state !== 'downloading') return;
+      untracked(() => this.snackbar.show('Ny version hentes – den installeres ved næste genstart', 6000));
+    });
     effect(() => {
       this.clock.minuteTick();
       this.ipc.loadPending();
@@ -166,6 +176,7 @@ export class AppComponent implements OnDestroy {
     this.dialogOpenedFromPrompt.set(false);
     this.dialogOpen.set(true);
   }
+  restartToUpdate() { this.ipc.restartToUpdate(); }
   openManualDialog() { this.manualDialogOpen.set(true); }
   closeDialog() {
     this.dialogOpen.set(false);

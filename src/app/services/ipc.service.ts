@@ -112,6 +112,19 @@ function isWindowMode(v: unknown): v is WindowMode {
   return v === 'compact' || v === 'expanded' || v === 'detached';
 }
 
+/** Mirrors UpdateStatus in electron/auto-update.ts. */
+export type UpdateStatus =
+  | { state: 'idle' }
+  | { state: 'downloading' }
+  | { state: 'ready'; version?: string };
+
+function toUpdateStatus(v: unknown): UpdateStatus {
+  const s = v as { state?: unknown; version?: unknown } | null;
+  if (s?.state === 'downloading') return { state: 'downloading' };
+  if (s?.state === 'ready') return { state: 'ready', version: typeof s.version === 'string' ? s.version : undefined };
+  return { state: 'idle' };
+}
+
 declare global {
   interface Window {
     workApi: {
@@ -139,6 +152,9 @@ declare global {
       importExternal?(raw: string): Promise<{ ok: boolean; imported?: number; skipped?: number; details?: { line: number; reason: string }[]; error?: string }>;
       getFlexBalance?(): Promise<FlexBalance>;
       getAppVersion?(): Promise<string>;
+      getUpdateStatus?(): Promise<UpdateStatus>;
+      restartToUpdate?(): Promise<{ ok: boolean }>;
+      onUpdateStatus?(cb: (s: UpdateStatus) => void): (() => void) | void;
       getAuthStatus?(): Promise<AuthStatus>;
       signInMicrosoft?(): Promise<{ ok: boolean; error?: string; status?: AuthStatus }>;
       signOutMicrosoft?(): Promise<{ ok: boolean; error?: string; status?: AuthStatus }>;
@@ -180,6 +196,7 @@ export class IpcService {
   islandPulse = signal<IslandPulse | null>(null);
   snapHint = signal(false);
   flexBalance = signal<FlexBalance>({ enabled: false });
+  updateStatus = signal<UpdateStatus>({ state: 'idle' });
   private latestLoadDayRequest = 0;
 
   constructor() {
@@ -208,6 +225,10 @@ export class IpcService {
       window.workApi.getIslandMode?.().then((r) => { if (isWindowMode(r?.mode)) this.windowMode.set(r.mode); });
       window.workApi.onWindowMode?.((d) => { if (isWindowMode(d?.mode)) this.windowMode.set(d.mode); });
       window.workApi.onSnapHint?.((d) => this.snapHint.set(!!d?.active));
+      window.workApi.onUpdateStatus?.((s) => this.updateStatus.set(toUpdateStatus(s)));
+      window.workApi.getUpdateStatus?.()
+        .then((s) => { if (this.updateStatus().state === 'idle') this.updateStatus.set(toUpdateStatus(s)); })
+        .catch(() => { /* updater status is optional */ });
       window.workApi.onIslandPulse?.((d) => {
         const kind = d?.kind === 'stale' ? 'stale' : 'slot';
         this.islandPulse.set({ kind, slot: typeof d?.slot === 'string' ? d.slot : undefined, at: Date.now() });
@@ -416,6 +437,7 @@ export class IpcService {
     });
   }
   closeWindow() { return window.workApi.closeWindow?.(); }
+  restartToUpdate() { return window.workApi.restartToUpdate?.(); }
 
   setWindowMode(mode: WindowMode, opts?: { focus?: boolean }) {
     this.windowMode.set(mode);

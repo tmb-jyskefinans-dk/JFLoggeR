@@ -18,6 +18,13 @@ contextBridge.exposeInMainWorld('workApi', {
   importExternal: (raw: string) => ipcRenderer.invoke('db:import-external', raw),
   getFlexBalance: () => ipcRenderer.invoke('stats:flex-balance'),
   getAppVersion: () => ipcRenderer.invoke('app:get-version'),
+  getUpdateStatus: () => ipcRenderer.invoke('update:get-status'),
+  restartToUpdate: () => ipcRenderer.invoke('update:restart'),
+  onUpdateStatus: (cb: (s: { state: string; version?: string }) => void) => {
+    const handler = (_e: Electron.IpcRendererEvent, s: { state: string; version?: string }) => cb(s);
+    ipcRenderer.on('update:status', handler);
+    return () => ipcRenderer.removeListener('update:status', handler);
+  },
 
   // Backlog queue
   getPendingSlots: () => ipcRenderer.invoke('queue:get'),

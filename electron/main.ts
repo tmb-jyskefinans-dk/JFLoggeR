@@ -1,5 +1,5 @@
 // electron/main.ts
-import { app, BrowserWindow, ipcMain, Menu, Tray, nativeImage, screen, net, session, powerMonitor, type IpcMainInvokeEvent } from 'electron';
+import { app, autoUpdater, BrowserWindow, ipcMain, Menu, Notification, Tray, nativeImage, screen, net, session, powerMonitor, type IpcMainInvokeEvent, type MenuItemConstructorOptions } from 'electron';
 import path from 'node:path';
 import fs from 'node:fs';
 import { pathToFileURL } from 'node:url';
@@ -207,7 +207,7 @@ import {
   normalizeJiraConnection,
   resolveJiraConnection
 } from './jira-client';
-import { startAutoUpdate } from './auto-update';
+import { startAutoUpdate, type UpdateStatus } from './auto-update';
 
 // Handle Squirrel.Windows install/update events early so shortcuts get created.
 // electron-squirrel-startup returns true if we are running a Squirrel event (install, update, uninstall)
@@ -234,6 +234,9 @@ let pointerDrag: { kind: PointerDragKind; cursor: { x: number; y: number }; boun
 let snapHintActive = false;
 let dockCenterRatio = 0.5;
 let compactIdle = true;
+let updateStatus: UpdateStatus = { state: 'idle' };
+// Held so the click handler survives garbage collection while the notification is shown.
+let activeNotification: Notification | null = null;
 
 type JiraMyselfResponse = {
   accountId?: unknown;
@@ -405,6 +408,124 @@ function bringWindowToFront() {
       setTimeout(() => { try { if (windowMode === 'detached') win?.setAlwaysOnTop(false); } catch { } }, 400);
     } catch { }
   }
+}
+
+function notifyUser(title: string, body: string, onClick?: () => void) {
+  try {
+    // Tray balloons show as Windows toasts without the Start Menu shortcut that Notification needs to
+    // match the app's AppUserModelID.
+    if (process.platform === 'win32' && tray && !tray.isDestroyed()) {
+      tray.removeAllListeners('balloon-click');
+      if (onClick) tray.once('balloon-click', onClick);
+      tray.displayBalloon({ title, content: body, iconType: 'info' });
+      return;
+    }
+    if (!Notification.isSupported()) return;
+    activeNotification = new Notification({ title, body });
+    if (onClick) activeNotification.on('click', onClick);
+    activeNotification.show();
+  } catch (e) {
+    writeLog('warn', 'Notification failed', { message: String(e) });
+  }
+}
+
+function restartToUpdate(): boolean {
+  if (updateStatus.state !== 'ready') return false;
+  writeLog('info', 'Restarting to install update', { version: updateStatus.version });
+  // Defer so an IPC reply can reach the renderer before the app quits.
+  setImmediate(() => {
+    try { autoUpdater.quitAndInstall(); } catch (e) { writeLog('error', 'quitAndInstall failed', { message: String(e) }); }
+  });
+  return true;
+}
+
+function handleUpdateStatus(status: UpdateStatus) {
+  updateStatus = status;
+  try { win?.webContents.send('update:status', status); } catch { }
+  refreshTrayMenu();
+  if (status.state === 'downloading') {
+    notifyUser('Ny version af JF LoggR', 'Opdateringen hentes nu og installeres ved næste genstart.');
+  } else if (status.state === 'ready') {
+    const what = status.version ? `Version ${status.version}` : 'Den nye version';
+    notifyUser('Opdatering klar', `${what} er hentet og installeres ved næste genstart. Klik her for at genstarte nu.`, restartToUpdate);
+  }
+}
+
+function buildTrayMenu(): Menu {
+  const updateItems: MenuItemConstructorOptions[] = updateStatus.state === 'ready'
+    ? [{ label: 'Genstart og installér opdatering', click: () => { restartToUpdate(); } }, { type: 'separator' }]
+    : [];
+  return Menu.buildFromTemplate([
+    ...updateItems,
+    {
+      label: 'Vis / Skjul',
+      click: () => {
+        if (!win) return;
+        try {
+          if (win.isVisible()) {
+            win.hide();
+          } else {
+            win.show();
+            win.focus();
+          }
+        } catch { }
+      }
+    },
+    {
+      label: 'Skift mellem ø og fuld visning',
+      click: () => {
+        if (!win) return;
+        applyWindowMode(windowMode === 'detached' ? 'compact' : 'detached', { focus: true });
+      }
+    },
+    {
+      label: 'Log nu',
+      click: () => {
+        if (!win) return;
+        bringWindowToFront();
+        // Open prompt for the slot that just finished (previous slot) so user can log immediately.
+        const prev = previousSlotStart(new Date());
+        const key = slotKey(prev);
+        // Emit both prompt (for selection logic) and a manual dialog open event that bypasses handledPromptSlot gating.
+        win?.webContents.send('prompt:open', { slot: key, source: 'tray' });
+        win?.webContents.send('dialog:open-log', { slot: key, source: 'tray' });
+      }
+    },
+    {
+      label: 'Log alle ventende',
+      click: () => {
+        if (!win) return;
+        bringWindowToFront();
+        // Only open bulk dialog if there are pending slots
+        if (pending.size > 0) {
+          win?.webContents.send('dialog:open-log-all');
+        } else {
+          console.log('[main] bulk log requested but no pending slots');
+        }
+      }
+    },
+    {
+      label: 'Gå til i dag',
+      click: () => {
+        if (!win) return;
+        if (windowMode !== 'detached') applyWindowMode('detached', { focus: true });
+        else bringWindowToFront();
+        // Send explicit navigate event for today summary view
+        const today = toLocalDateYMD(new Date());
+        win?.webContents.send('navigate:today', { day: today });
+      }
+    },
+    { type: 'separator' },
+    {
+      label: 'Afslut',
+      click: () => { try { app.quit(); } catch { } }
+    }
+  ]);
+}
+
+function refreshTrayMenu() {
+  if (!tray || tray.isDestroyed()) return;
+  try { tray.setContextMenu(buildTrayMenu()); } catch (e) { console.error('[main] tray menu update failed', e); }
 }
 
 function redockAfterDisplayChange() {
@@ -704,6 +825,9 @@ ipcMain.handle('db:save-settings', (_e, s) => {
   try { app.setLoginItemSettings({ openAtLogin: !!after.auto_start_on_login }); } catch { }
   return { ok: true, settings: after };
 });
+
+ipcMain.handle('update:get-status', () => updateStatus);
+ipcMain.handle('update:restart', () => ({ ok: restartToUpdate() }));
 
 ipcMain.handle('app:get-version', () => {
   if (app.isPackaged) return app.getVersion();
@@ -1214,8 +1338,8 @@ app.whenReady().then(() => {
   initDb();
   console.log('[main] creating main window...');
   createWindow();
-  // Auto-update from GitHub releases via update.electronjs.org; failures are logged, never fatal.
-  startAutoUpdate({ isPackaged: app.isPackaged, argv: process.argv, log: writeLog });
+  // Auto-update from GitHub release assets; failures are logged, never fatal.
+  startAutoUpdate({ isPackaged: app.isPackaged, argv: process.argv, log: writeLog, updater: autoUpdater, onStatus: handleUpdateStatus });
   // Create tray icon
   try {
     const iconPath = path.join(__dirname, 'icon.png');
@@ -1225,72 +1349,7 @@ app.whenReady().then(() => {
     updateTrayTooltip();
     // Provide a context menu so user can interact with the app from the tray
     try {
-      const trayMenu = Menu.buildFromTemplate([
-        {
-          label: 'Vis / Skjul',
-          click: () => {
-            if (!win) return;
-            try {
-              if (win.isVisible()) {
-                win.hide();
-              } else {
-                win.show();
-                win.focus();
-              }
-            } catch { }
-          }
-        },
-        {
-          label: 'Skift mellem ø og fuld visning',
-          click: () => {
-            if (!win) return;
-            applyWindowMode(windowMode === 'detached' ? 'compact' : 'detached', { focus: true });
-          }
-        },
-        {
-          label: 'Log nu',
-          click: () => {
-            if (!win) return;
-            bringWindowToFront();
-            // Open prompt for the slot that just finished (previous slot) so user can log immediately.
-            const prev = previousSlotStart(new Date());
-            const key = slotKey(prev);
-            // Emit both prompt (for selection logic) and a manual dialog open event that bypasses handledPromptSlot gating.
-            win?.webContents.send('prompt:open', { slot: key, source: 'tray' });
-            win?.webContents.send('dialog:open-log', { slot: key, source: 'tray' });
-          }
-        },
-        {
-          label: 'Log alle ventende',
-          click: () => {
-            if (!win) return;
-            bringWindowToFront();
-            // Only open bulk dialog if there are pending slots
-            if (pending.size > 0) {
-              win?.webContents.send('dialog:open-log-all');
-            } else {
-              console.log('[main] bulk log requested but no pending slots');
-            }
-          }
-        },
-        {
-          label: 'Gå til i dag',
-          click: () => {
-            if (!win) return;
-            if (windowMode !== 'detached') applyWindowMode('detached', { focus: true });
-            else bringWindowToFront();
-            // Send explicit navigate event for today summary view
-            const today = toLocalDateYMD(new Date());
-            win?.webContents.send('navigate:today', { day: today });
-          }
-        },
-        { type: 'separator' },
-        {
-          label: 'Afslut',
-          click: () => { try { app.quit(); } catch { } }
-        }
-      ]);
-      tray.setContextMenu(trayMenu);
+      tray.setContextMenu(buildTrayMenu());
       // Left-click toggles window visibility for quick access
       tray.on('click', () => {
         if (!win) return;
